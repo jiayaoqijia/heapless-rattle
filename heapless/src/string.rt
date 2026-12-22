@@ -1,0 +1,139 @@
+// Copyright 2026 The heapless-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Text of up to `N` bytes, in place.
+
+use crate::CapacityError;
+use arrayvec::ArrayString;
+use std::marker::Model;
+
+/// A contract sees the list of its bytes. They are always UTF-8, which `as_bytes` ensures.
+#[derive(Drop)]
+pub struct String<const N: usize> {
+    inner: ArrayString<N>,
+}
+
+impl<const N: usize> Model for String<N> {
+    ghost Value = { List ℕ };
+    ghost String = { λ inner. inner };
+}
+
+impl<const N: usize> String<N> {
+    /// An empty string.
+    #[inline]
+    pub fn new() -> String<N>
+        ensures { result ≡ [] }
+    {
+        String { inner: ArrayString::new() }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures is { result ≡ length self.now }
+        ensures fits { result ≤ N }
+    {
+        self.inner.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.inner.is_empty()
+    }
+
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures is { result ≡ N }
+        ensures fits { length self.now ≤ N }
+    {
+        self.inner.capacity()
+    }
+
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8]
+        ensures same { result.now ≡ self.now }
+        ensures is_utf8 { specs.utf8.IsUtf8 self.now }
+    {
+        self.inner.as_bytes()
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str
+        ensures { result.now ≡ self.now }
+        ensures is_utf8 { specs.str.is_utf8 self.now ≡ true }
+    {
+        self.inner.as_str()
+    }
+
+    /// Adds the text at the end, or nothing if it doesn't fit.
+    #[inline]
+    pub fn push_str(&mut self, string: &str) -> Result<(), CapacityError>
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old + length string.now ≤ N × (self.new ≡ self.old ++ string.now)
+                | Err _ ↦ N < length self.old + length string.now × (self.new ≡ self.old)
+            ]
+        }
+    {
+        match self.inner.try_push_str(string) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(CapacityError),
+        }
+    }
+
+    /// Adds the character, in UTF-8, at the end, or nothing if it doesn't fit.
+    #[inline]
+    pub fn push(&mut self, c: char) -> Result<(), CapacityError>
+        ensures {
+            elim result [
+                | Ok _ ↦
+                    length self.old + length (specs.utf8.encode c) ≤ N
+                    × (self.new ≡ self.old ++ specs.utf8.encode c)
+                | Err _ ↦ N < length self.old + length (specs.utf8.encode c) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        match self.inner.try_push(c) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(CapacityError),
+        }
+    }
+
+    /// Takes the last character out.
+    #[inline]
+    pub fn pop(&mut self) -> Option<char>
+        ensures { specs.utf8.Takes specs.utf8.IsLast self.old result self.new }
+    {
+        self.inner.pop()
+    }
+
+    /// Keeps the first `new_len` bytes. Panics if that isn't at the boundary of a character.
+    #[inline]
+    pub fn truncate(&mut self, new_len: usize)
+        ensures { self.new ≡ take new_len self.old }
+        panics_only_if { new_len < length self.old × ¬ (specs.str.IsBoundary self.old new_len) }
+    {
+        self.inner.truncate(new_len)
+    }
+
+    /// Takes the character at the byte `index` out. Panics if there is none that starts there.
+    #[inline]
+    pub fn remove(&mut self, index: usize) -> char
+        ensures {
+            (rest : List ℕ)
+            × specs.utf8.IsFirst (drop index self.old) result rest
+            × (self.new ≡ take index self.old ++ rest)
+        }
+        panics_only_if { ¬ (specs.str.IsBoundary self.old index) ⊎ (index ≡ length self.old) }
+    {
+        self.inner.remove(index)
+    }
+
+    #[inline]
+    pub fn clear(&mut self)
+        ensures { self.new ≡ [] }
+    {
+        self.inner.clear()
+    }
+}

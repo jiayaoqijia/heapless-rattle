@@ -1,0 +1,240 @@
+// Copyright 2026 The heapless-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+//
+// The ring arithmetic and `drop_range` follow Rattle's `VecDeque` (library/std/src/collections/vec_deque),
+// Copyright 2026 Anthropic PBC, under the Apache License 2.0.
+
+//! A double-ended queue of up to `N` elements, kept in place as a ring.
+
+use std::marker::Model;
+use std::mem;
+use std::slot::{self, Slot};
+
+/// A ring of `N` slots: its elements start at `head`, and wrap around at the end of the slots.
+pub struct Deque<T, const N: usize> {
+    slots: [Slot<T>; N],
+    head: usize,
+    len: usize,
+
+    ghost fits: { specs.ring.Fits slots head len },
+    ghost full: { specs.ring.AreFull slots head 0 len },
+}
+
+impl<T, const N: usize> Model for Deque<T, N> {
+    ghost Value = { List T };
+    ghost Deque = { λ slots head len. specs.ring.elements slots head len };
+}
+
+#[inline]
+fn position(capacity: usize, head: usize, index: usize) -> usize
+    requires { head ≤ capacity × index ≤ capacity }
+    ensures { result ≡ specs.ring.position capacity head index }
+{
+    let before_end = capacity - head;
+    if index < before_end { head + index } else { index - before_end }
+}
+
+#[inline]
+fn next(capacity: usize, head: usize) -> usize
+    requires { head < capacity }
+    ensures { result ≡ specs.ring.position capacity head 1 }
+{
+    let after = head + 1;
+    if after == capacity { 0 } else { after }
+}
+
+#[inline]
+fn previous(capacity: usize, head: usize) -> usize
+    requires { head < capacity }
+    ensures { result ≡ specs.ring.position capacity head (capacity - 1) }
+{
+    if head == 0 { capacity - 1 } else { head - 1 }
+}
+
+impl<T, const N: usize> Deque<T, N> {
+    #[inline]
+    pub fn new() -> Deque<T, N>
+        ensures { result ≡ [] }
+    {
+        Deque { slots: slot::empty_array(), head: 0, len: 0 }
+    }
+
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures { result ≡ N }
+    {
+        N
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.len
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.len == 0
+    }
+
+    #[inline]
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ eqb (length self.now) N }
+    {
+        self.len == N
+    }
+
+    #[inline]
+    pub fn get(&self, index: usize) -> Option<&T>
+        ensures {
+            specs.slice.Gets (index < length self.now) (λ it. specs.slice.HasAt self.now index it.now) result
+        }
+    {
+        if index < self.len {
+            return Some(self.slots[position(N, self.head, index)].get());
+        }
+        None
+    }
+
+    #[inline]
+    pub fn front(&self) -> Option<&T>
+        ensures { specs.slice.Gets (0 < length self.now) (λ it. specs.slice.HasAt self.now 0 it.now) result }
+    {
+        self.get(0)
+    }
+
+    #[inline]
+    pub fn back(&self) -> Option<&T>
+        ensures {
+            let len = length self.now in
+            specs.slice.Gets (0 < len) (λ it. specs.slice.HasAt self.now (len - 1) it.now) result
+        }
+    {
+        self.get(self.len.wrapping_sub(1))
+    }
+
+    /// Adds `item` at the back, or gives it back if there is no room.
+    #[inline]
+    pub fn push_back(&mut self, item: T) -> Result<(), T>
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old < N × (self.new ≡ self.old ++ [ item ])
+                | Err refused ↦ (length self.old ≡ N) × (refused ≡ item) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        if self.len == N {
+            return Err(item);
+        }
+        let end = position(N, self.head, self.len);
+        self.len += 1;
+        self.slots[end].put(item);
+        Ok(())
+    }
+
+    /// Adds `item` at the front, or gives it back if there is no room.
+    #[inline]
+    pub fn push_front(&mut self, item: T) -> Result<(), T>
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old < N × (self.new ≡ item ∷ self.old)
+                | Err refused ↦ (length self.old ≡ N) × (refused ≡ item) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        if self.len == N {
+            return Err(item);
+        }
+        let head = previous(N, self.head);
+        self.slots[head].put(item);
+        self.head = head;
+        self.len += 1;
+        Ok(())
+    }
+
+    #[inline]
+    pub fn pop_front(&mut self) -> Option<T>
+        ensures first { result ≡ specs.get_elem? self.old 0 }
+        ensures rest { self.new ≡ drop 1 self.old }
+    {
+        if self.len == 0 {
+            return None;
+        }
+        let first = self.head;
+        self.head = next(N, first);
+        self.len -= 1;
+        Some(self.slots[first].take())
+    }
+
+    #[inline]
+    pub fn pop_back(&mut self) -> Option<T>
+        ensures last { result ≡ specs.get_elem? self.old (length self.old - 1) }
+        ensures rest { self.new ≡ take (length self.old - 1) self.old }
+    {
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        let last = position(N, self.head, self.len);
+        Some(self.slots[last].take())
+    }
+}
+
+impl<#[may_dangle] T, const N: usize> Deque<T, N> {
+    /// Drops every element, from front to back.
+    pub fn clear(&mut self)
+    where
+        T: Drop,
+        ensures { self.new ≡ [] }
+        ensures drops { specs.vec.All self.old T-Drop.dropped }
+        total_if { specs.vec.All self.old (T-Drop.drop-total_if this-call) }
+        panics_only_if { specs.vec.Any self.old (λ value. T-Drop.drop-allows this-call value panic) }
+        spec defaults {
+            record { ends = λ bounds _ x _. (bounds.0).0 x; panics = λ cause. inl (inl (cause.1, cause.3)) }
+        }
+    {
+        drop_range(&mut self.slots, self.head, 0, self.len);
+        self.head = 0;
+        self.len = 0;
+    }
+}
+
+unsafe impl<#[may_dangle] T: Drop, const N: usize> Drop for Deque<T, N> {
+    ghost dropped = { λ elements. specs.vec.All elements T-Drop.dropped };
+
+    fn drop(&mut self)
+        total_if { specs.vec.All self (T-Drop.drop-total_if this-call) }
+        panics_only_if { specs.vec.Any self (λ value. T-Drop.drop-allows this-call value panic) }
+        spec defaults {
+            record { ends = λ bounds _ x _. (bounds.0).0 x; panics = λ cause. inl (inl (cause.1, cause.3)) }
+        }
+    {
+        self.clear();
+    }
+}
+
+/// Drops the values from the index `start` up to `end`.
+fn drop_range<#[may_dangle] T: Drop>(slots: &mut [Slot<T>], head: usize, start: usize, end: usize)
+    requires fits { start ≤ end × specs.ring.Fits slots.old head end }
+    requires full { specs.ring.AreFull slots.old head start end }
+    ensures { specs.ring.Keeps slots.old slots.new head start start (end - start) }
+    ensures drops { specs.ring.AllIn slots.old head start end T-Drop.dropped }
+    total_if { specs.ring.AllIn slots.old head start end (T-Drop.drop-total_if this-call) }
+    panics_only_if { specs.ring.AnyIn slots.old head start end (λ value. T-Drop.drop-allows this-call value panic) }
+    spec defaults {
+        record { ends = λ bounds _ x _. (bounds.0).0 x; panics = λ cause. inl (inl (cause.1, cause.3)) }
+    }
+{
+    if !mem::needs_drop::<T>() {
+        return;
+    }
+    let capacity = slots.len();
+    let mut index = start;
+    while index < end {
+        slots[position(capacity, head, index)].clear();
+        index += 1;
+    }
+}

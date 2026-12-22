@@ -1,0 +1,150 @@
+// Copyright 2026 The heapless-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+//
+// `push_on` and `pop_from` follow Rattle's `BinaryHeap` (library/std/src/collections/binary_heap.rt),
+// Copyright 2026 Anthropic PBC, under the Apache License 2.0.
+
+//! A priority queue of up to `N` elements, kept in place as a binary max-heap.
+
+mod sifting;
+
+use arrayvec::ArrayVec;
+use core::slice::sort::ByOrd;
+use std::marker::Model;
+use std::mem;
+use sifting::{lower_root, raise};
+
+/// The greatest element comes out first. Equal ones may not come out in the order that they went in.
+#[keyed_by(Ord)]
+#[derive(Drop)]
+pub struct BinaryHeap<T: Ord, const N: usize> {
+    elements: ArrayVec<T, N>,
+
+    ghost order: { specs.binary_heap.IsHeap T-Ord.cmp elements },
+}
+
+impl<T: Ord, const N: usize> Model for BinaryHeap<T, N> {
+    ghost Value = { List T };
+    ghost BinaryHeap = { λ elements. elements };
+}
+
+impl<T: Ord, const N: usize> BinaryHeap<T, N> {
+    #[inline]
+    pub fn new() -> BinaryHeap<T, N>
+        ensures { result ≡ [] }
+    {
+        BinaryHeap { elements: ArrayVec::new() }
+    }
+
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures { result ≡ N }
+    {
+        N
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.elements.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.elements.len() == 0
+    }
+
+    #[inline]
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ eqb (length self.now) N }
+    {
+        self.elements.len() == N
+    }
+
+    /// The greatest element, if there is one.
+    #[inline]
+    pub fn peek(&self) -> Option<&T>
+        ensures found { specs.slice.Gets (0 < length self.now) (λ it. specs.slice.HasAt self.now 0 it.now) result }
+        ensures greatest {
+            specs.binary_heap.IsGreatest T-Ord.cmp self.now (elim result [ Some top ↦ Some top.now | None ↦ None ])
+        }
+    {
+        self.elements.as_slice().first()
+    }
+
+    /// Adds `item`, or gives it back if there is no room.
+    pub fn push(&mut self, item: T) -> Result<(), T>
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old < N × specs.cmp.Perm self.new (item ∷ self.old)
+                | Err refused ↦ (length self.old ≡ N) × (refused ≡ item) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        if self.elements.len() == N {
+            return Err(item);
+        }
+        push_on(&mut self.elements, item);
+        Ok(())
+    }
+
+    /// Takes out the greatest element.
+    pub fn pop(&mut self) -> Option<T>
+        ensures contents { specs.binary_heap.Takes self.old result self.new }
+        ensures greatest { specs.binary_heap.IsGreatest T-Ord.cmp self.old result }
+    {
+        pop_from(&mut self.elements)
+    }
+
+    /// The elements, in the heap's order.
+    #[inline]
+    pub fn as_slice(&self) -> &[T]
+        ensures { result.now ≡ self.now }
+    {
+        self.elements.as_slice()
+    }
+}
+
+impl<T: Ord + Drop, const N: usize> BinaryHeap<T, N> {
+    #[inline]
+    pub fn clear(&mut self)
+        ensures { self.new ≡ [] }
+    {
+        self.elements.clear();
+    }
+}
+
+fn push_on<T: Ord, const N: usize>(heap: &mut ArrayVec<T, N>, value: T)
+    requires { length heap.old < N }
+    ensures contents { specs.cmp.Perm heap.new (value ∷ heap.old) }
+    ensures order {
+        specs.binary_heap.IsHeap T-Ord.cmp heap.old → specs.binary_heap.IsHeap T-Ord.cmp heap.new
+    }
+{
+    let place = heap.len();
+    heap.push(value);
+    raise(heap.as_mut_slice(), place, &mut ByOrd);
+}
+
+#[inline]
+fn pop_from<T: Ord, const N: usize>(heap: &mut ArrayVec<T, N>) -> Option<T>
+    ensures contents { specs.binary_heap.Takes heap.old result heap.new }
+    ensures order {
+        specs.binary_heap.IsHeap T-Ord.cmp heap.old
+        → specs.binary_heap.IsHeap T-Ord.cmp heap.new × specs.binary_heap.IsGreatest T-Ord.cmp heap.old result
+    }
+{
+    let last = heap.pop()?;
+    if heap.is_empty() {
+        return Some(last);
+    }
+
+    let elements = heap.as_mut_slice();
+    let greatest = mem::replace(&mut elements[0], last);
+    let place = lower_root(elements, &mut ByOrd);
+    raise(elements, place, &mut ByOrd);
+    Some(greatest)
+}

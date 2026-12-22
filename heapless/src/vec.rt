@@ -1,0 +1,230 @@
+// Copyright 2026 The heapless-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A vector with room for `N` elements, in place.
+
+use crate::CapacityError;
+use arrayvec::ArrayVec;
+use std::marker::Model;
+
+/// A contract sees the list of its elements.
+#[derive(Drop)]
+pub struct Vec<T, const N: usize> {
+    inner: ArrayVec<T, N>,
+}
+
+impl<T, const N: usize> Model for Vec<T, N> {
+    ghost Value = { List T };
+    ghost Vec = { λ inner. inner };
+}
+
+impl<T, const N: usize> Vec<T, N> {
+    /// An empty vector.
+    #[inline]
+    pub fn new() -> Vec<T, N>
+        ensures { result ≡ [] }
+    {
+        Vec { inner: ArrayVec::new() }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures is { result ≡ length self.now }
+        ensures fits { result ≤ N }
+    {
+        self.inner.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.inner.is_empty()
+    }
+
+    #[inline]
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ eqb (length self.now) N }
+    {
+        self.inner.is_full()
+    }
+
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures is { result ≡ N }
+        ensures fits { length self.now ≤ N }
+    {
+        self.inner.capacity()
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[T]
+        ensures { result.now ≡ self.now }
+    {
+        self.inner.as_slice()
+    }
+
+    #[inline]
+    pub fn as_mut_slice(&mut self) -> &mut [T]
+        ensures before { result.old ≡ self.old }
+        ensures after { self.new ≡ result.new }
+    {
+        self.inner.as_mut_slice()
+    }
+
+    /// Adds the element at the end, or gives it back if the vector is full.
+    #[inline]
+    pub fn push(&mut self, item: T) -> Result<(), T>
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old < N × (self.new ≡ self.old ++ [ item ])
+                | Err refused ↦ (length self.old ≡ N) × (refused ≡ item) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        match self.inner.try_push(item) {
+            Ok(()) => Ok(()),
+            Err(full) => Err(full.element()),
+        }
+    }
+
+    /// Takes the last element out.
+    #[inline]
+    pub fn pop(&mut self) -> Option<T>
+        ensures last { result ≡ specs.get_elem? self.old (length self.old - 1) }
+        ensures rest { self.new ≡ take (length self.old - 1) self.old }
+        ensures some { result ≡ None → length self.old ≡ 0 }
+    {
+        self.inner.pop()
+    }
+
+    /// Puts the element at `index`, and moves those after it one place on, or gives it back if the vector is full.
+    /// Panics if `index` is past the end.
+    pub fn insert(&mut self, index: usize, element: T) -> Result<(), T>
+        ensures inside { index ≤ length self.old }
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old < N × (self.new ≡ take index self.old ++ (element ∷ drop index self.old))
+                | Err refused ↦ (length self.old ≡ N) × (refused ≡ element) × (self.new ≡ self.old)
+            ]
+        }
+        panics_only_if { length self.old < index }
+    {
+        match self.inner.try_insert(index, element) {
+            Ok(()) => Ok(()),
+            Err(full) => Err(full.element()),
+        }
+    }
+
+    /// Takes the element at `index` out, and moves those after it one place back. Panics if there is none.
+    #[inline]
+    pub fn remove(&mut self, index: usize) -> T
+        ensures value { specs.slice.HasAt self.old index result }
+        ensures rest { self.new ≡ take index self.old ++ drop (index + 1) self.old }
+        panics_only_if { length self.old ≤ index }
+    {
+        self.inner.remove(index)
+    }
+
+    /// Takes the element at `index` out, and puts the last one in its place. Panics if there is none.
+    #[inline]
+    pub fn swap_remove(&mut self, index: usize) -> T
+        ensures value { specs.slice.HasAt self.old index result }
+        ensures rest { self.new ≡ specs.vec.swap_remove self.old index result }
+        panics_only_if { length self.old ≤ index }
+    {
+        self.inner.swap_remove(index)
+    }
+
+    /// Adds copies of the elements at the end, or none of them if they don't all fit.
+    #[inline]
+    pub fn extend_from_slice(&mut self, other: &[T]) -> Result<(), CapacityError>
+    where
+        T: Copy,
+        ensures {
+            elim result [
+                | Ok _ ↦ length self.old + length other.now ≤ N × (self.new ≡ self.old ++ other.now)
+                | Err _ ↦ N < length self.old + length other.now × (self.new ≡ self.old)
+            ]
+        }
+    {
+        match self.inner.try_extend_from_slice(other) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(CapacityError),
+        }
+    }
+
+    /// A vector with copies of these elements, if they fit.
+    pub fn from_slice(other: &[T]) -> Result<Vec<T, N>, CapacityError>
+    where
+        T: Copy,
+        ensures {
+            elim result [
+                | Ok made ↦ length other.now ≤ N × (made ≡ other.now)
+                | Err _ ↦ N < length other.now
+            ]
+        }
+    {
+        let mut made = Vec::new();
+        match made.extend_from_slice(other) {
+            Ok(()) => Ok(made),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Whether the elements start with these.
+    #[inline]
+    pub fn starts_with(&self, needle: &[T]) -> bool
+    where
+        T: PartialEq,
+        ensures { result ≡ specs.search.starts_with T-PartialEq.eq self.now needle.now }
+    {
+        self.inner.as_slice().starts_with(needle)
+    }
+}
+
+impl<T: Drop, const N: usize> Vec<T, N> {
+    /// Keeps the first `len` elements, and drops the others.
+    #[inline]
+    pub fn truncate(&mut self, len: usize)
+        ensures keeps { self.new ≡ take len self.old }
+        ensures drops { specs.vec.AllFrom len self.old T-Drop.dropped }
+    {
+        self.inner.truncate(len)
+    }
+
+    /// Drops all elements.
+    #[inline]
+    pub fn clear(&mut self)
+        ensures empties { self.new ≡ [] }
+        ensures drops { specs.vec.All self.old T-Drop.dropped }
+    {
+        self.inner.clear()
+    }
+
+    /// Makes the vector `new_len` long, with copies of `value` at the end or by dropping elements, if it fits.
+    pub fn resize(&mut self, new_len: usize, value: T) -> Result<(), CapacityError>
+    where
+        T: Copy,
+        ensures {
+            elim result [
+                | Ok _ ↦ new_len ≤ N × (self.new ≡ take new_len self.old ++ specs.replicate (new_len - length self.old) value)
+                | Err _ ↦ N < new_len × (self.new ≡ self.old)
+            ]
+        }
+    {
+        if new_len > N {
+            return Err(CapacityError);
+        }
+        if new_len <= self.inner.len() {
+            self.inner.truncate(new_len);
+            return Ok(());
+        }
+        let mut added = self.inner.len();
+        while added < new_len {
+            self.inner.push(value);
+            added += 1;
+        }
+        Ok(())
+    }
+}

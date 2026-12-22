@@ -1,0 +1,137 @@
+-- Copyright 2026 The heapless-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the search of a `LinearMap` finds, and what each change leaves.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use swap_remove
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.heapless.specs use has, index_of, inserted, later, lookup, removed, removed_at, shift
+from native.List use take, drop, drop_of_length-le, get_elem?, get_or, get_or_irrel, length, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub shift_later : (by : ℕ) (o : Option ℕ) → shift by (later o) ≡ shift (by + 1) o
+shift_later _ none = refl
+shift_later by (some i) = let e : by + suc i ≡ by + 1 + i = omega in ap some e
+
+-- `later o` is some index only if `o` is the one before.
+pub later_some : (o : Option ℕ) (i : ℕ) → later o ≡ some i → (j : ℕ) × (o ≡ some j) × (i ≡ suc j)
+later_some none _ e = absurd (grind only e)
+later_some (some j) i e = (j, refl, grind only e)
+
+-- A case split on a test, that keeps the test's value.
+pub split : {P : Type 0} (b : Bool) → (b ≡ true → P) → (b ≡ false → P) → P
+split true on_true _ = on_true refl
+split false _ on_false = on_false refl
+
+mod _ {K V : Type 0} (eq : K → K → Bool) where
+  at_false : (x : K × V) (rest : List (K × V)) (key : K) → eq x.0 key ≡ false
+      → index_of eq (x ∷ rest) key ≡ later (index_of eq rest key)
+  at_false x rest key f = ap (λ b. cond b (some 0) (later (index_of eq rest key))) f
+
+  at_true : (x : K × V) (rest : List (K × V)) (key : K) → eq x.0 key ≡ true
+      → index_of eq (x ∷ rest) key ≡ some 0
+  at_true x rest key t = ap (λ b. cond b (some 0) (later (index_of eq rest key))) t
+
+  -- ---- The loop of `find`
+
+  pub search_step : (entries : List (K × V)) (i : ℕ) (key : K) {x : K × V}
+      → get_elem? entries i ≡ some x → eq x.0 key ≡ false
+      → shift i (index_of eq (drop i entries) key) ≡ shift (i + 1) (index_of eq (drop (i + 1) entries) key)
+  search_step entries i key {x} found differs =
+      let rest = drop (i + 1) entries in
+      ap (λ l. shift i (index_of eq l key)) (drop_next entries i found)
+      ∙ ap (λ b. shift i (cond b (some 0) (later (index_of eq rest key)))) differs
+      ∙ shift_later i (index_of eq rest key)
+
+  pub search_found : (entries : List (K × V)) (i : ℕ) (key : K) {x : K × V}
+      → get_elem? entries i ≡ some x → eq x.0 key ≡ true
+      → shift i (index_of eq (drop i entries) key) ≡ some i
+  search_found entries i key {x} found same =
+      let rest = drop (i + 1) entries in
+      ap (λ l. shift i (index_of eq l key)) (drop_next entries i found)
+      ∙ ap (λ b. shift i (cond b (some 0) (later (index_of eq rest key)))) same
+      ∙ (let e : i + 0 ≡ i = omega in ap some e)
+
+  pub search_end : (entries : List (K × V)) (i : ℕ) (key : K)
+      → length entries ≤ i → shift i (index_of eq (drop i entries) key) ≡ none
+  search_end entries i key past = ap (λ l. shift i (index_of eq l key)) (drop_of_length-le entries past)
+
+  -- ---- What the index that it finds says
+
+  pub index_below : (entries : List (K × V)) (key : K) (i : ℕ)
+      → index_of eq entries key ≡ some i → i < length entries
+  index_below [] _ _ e = absurd (grind only e)
+  index_below (x ∷ rest) key i e = split (eq x.0 key)
+      (λ t. grind only (e, t))
+      (λ f. let (j, at, next) = later_some (index_of eq rest key) i (sym (at_false x rest key f) ∙ e) in
+          omega only (next, index_below rest key j at))
+
+  -- ---- What callers learn from the index
+
+  pub lookup_at : (entries : List (K × V)) (key : K) (i : ℕ) (x : K × V)
+      → index_of eq entries key ≡ some i → get_elem? entries i ≡ some x → lookup eq entries key ≡ some x.1
+  lookup_at [] _ _ _ e _ = absurd (grind only e)
+  lookup_at (y ∷ rest) key i x e at = split (eq y.0 key)
+      (λ t. let zero_is : i ≡ 0 = grind only (e, at_true y rest key t) in
+          grind only (t, zero_is, at))
+      (λ f. let (j, inner, next) = later_some (index_of eq rest key) i (sym (at_false y rest key f) ∙ e) in
+          let at_rest : get_elem? rest j ≡ some x = grind only (at, next) in
+          grind only (f, lookup_at rest key j x inner at_rest))
+
+  pub lookup_none : (entries : List (K × V)) (key : K) → index_of eq entries key ≡ none → lookup eq entries key ≡ none
+  lookup_none [] _ _ = refl
+  lookup_none (y ∷ rest) key e = split (eq y.0 key)
+      (λ t. absurd (grind only (e, at_true y rest key t)))
+      (λ f. let inner : index_of eq rest key ≡ none = grind only (e, at_false y rest key f) in
+          grind only (f, lookup_none rest key inner))
+
+  pub has_some : (entries : List (K × V)) (key : K) (i : ℕ) → index_of eq entries key ≡ some i → has eq entries key ≡ true
+  has_some [] _ _ e = absurd (grind only e)
+  has_some (y ∷ rest) key i e = split (eq y.0 key)
+      (λ t. grind only t)
+      (λ f. let (j, inner, _) = later_some (index_of eq rest key) i (sym (at_false y rest key f) ∙ e) in
+          grind only (f, has_some rest key j inner))
+
+  pub has_none : (entries : List (K × V)) (key : K) → index_of eq entries key ≡ none → has eq entries key ≡ false
+  has_none [] _ _ = refl
+  has_none (y ∷ rest) key e = split (eq y.0 key)
+      (λ t. absurd (grind only (e, at_true y rest key t)))
+      (λ f. let inner : index_of eq rest key ≡ none = grind only (e, at_false y rest key f) in
+          grind only (f, has_none rest key inner))
+
+  pub inserted_at : (entries : List (K × V)) (key : K) (value : V) (i : ℕ) (x : K × V)
+      → index_of eq entries key ≡ some i → get_elem? entries i ≡ some x
+      → set entries i (x.0, value) ≡ inserted eq entries key value
+  inserted_at [] _ _ _ _ e _ = absurd (grind only e)
+  inserted_at (y ∷ rest) key value i x e at = split (eq y.0 key)
+      (λ t. let zero_is : i ≡ 0 = grind only (e, at_true y rest key t) in
+          grind only (t, zero_is, at))
+      (λ f. let (j, inner, next) = later_some (index_of eq rest key) i (sym (at_false y rest key f) ∙ e) in
+          let at_rest : get_elem? rest j ≡ some x = grind only (at, next) in
+          grind only (f, next, inserted_at rest key value j x inner at_rest))
+
+  pub inserted_end : (entries : List (K × V)) (key : K) (value : V)
+      → index_of eq entries key ≡ none → entries ++ [ (key, value) ] ≡ inserted eq entries key value
+  inserted_end [] _ _ _ = refl
+  inserted_end (y ∷ rest) key value e = split (eq y.0 key)
+      (λ t. absurd (grind only (e, at_true y rest key t)))
+      (λ f. let inner : index_of eq rest key ≡ none = grind only (e, at_false y rest key f) in
+          grind only (f, inserted_end rest key value inner))
+
+  pub removed_is : (entries : List (K × V)) (key : K) (i : ℕ) (x : K × V)
+      → index_of eq entries key ≡ some i → swap_remove entries i x ≡ removed eq entries key
+  removed_is [] _ _ _ e = absurd (grind only e)
+  removed_is (y ∷ rest) key i x e =
+      let all : List (K × V) = y ∷ rest in
+      let below : length all - 1 < length all = omega in
+      let same : get_or all (length all - 1) x ≡ get_or all (length all - 1) y = get_or_irrel all x y below in
+      ap (λ d. take (length all - 1) (set all i d)) same ∙ sym (ap (removed_at eq all) e)
+
+  pub removed_none : (entries : List (K × V)) (key : K) → index_of eq entries key ≡ none → removed eq entries key ≡ entries
+  removed_none entries key e = ap (removed_at eq entries) e
+
+pub ruleset on_maps = (index_below, lookup_at, lookup_none, has_some, has_none, inserted_at, inserted_end,
+    removed_is, removed_none)

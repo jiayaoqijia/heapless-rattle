@@ -1,0 +1,12 @@
+{
+  "name": "heapless-rattle",
+  "version": "0.1.0",
+  "description": "Use heapless-rattle, proved collections of a fixed capacity for Rattle that never use the heap: Vec, String, Deque, LinearMap and BinaryHeap.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/heapless-rattle",
+  "repository": "https://github.com/jiayaoqijia/heapless-rattle"
+}

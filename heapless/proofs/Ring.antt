@@ -1,0 +1,6 @@
+-- Copyright 2026 The heapless-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on rings of slots, from Rattle's own `VecDeque`.
+pub mod Lists
+pub mod Elements

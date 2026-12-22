@@ -1,0 +1,124 @@
+-- Copyright 2026 The heapless-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Heap
+pub mod Map
+pub mod Ring
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.heapless.crate.needs use
+    deque-impl-Deque-T-N-2-clear-drop_range-allowed-goal, deque-impl-Deque-T-N-2-clear-drop_range-ends-goal,
+    deque-impl-Deque-T-N-pop_back-returns-clause-rest-goal, deque-impl-Deque-T-N-pop_front-returns-clause-rest-goal,
+    deque-impl-Deque-T-N-push_back-returns-goal, deque-impl-Deque-T-N-push_front-returns-goal,
+    deque-next-returns-goal, linear_map-impl-LinearMap-K-V-N-2-find-loop-i-preserved-goal,
+    linear_map-impl-LinearMap-K-V-N-2-find-returns-then-eq-goal, deque-position-returns-goal, deque-previous-returns-goal
+from Rattle.heapless.crate.proofs.Ring.Elements use at_element, determines, on_rings
+from Rattle.std.specs.Collections.Ring use position
+pub from Rattle.heapless.crate.proofs.Ring.Elements use on_rings as deque-default_tactic
+from Rattle.heapless.crate.proofs.Map use on_maps, search_end, search_found, search_step
+from std.List use append-nil, append_assoc
+from Prim.Native.Nat use suc, zero
+from native.List use lengths, replicate, take_of_length-le
+from Rattle.arrayvec.contracts use ArrayVec-read-Hidden
+from Rattle.heapless.crate.needs use vec-impl-Vec-T-N-2-resize-loop-added-preserved-goal, vec-impl-Vec-T-N-2-resize-returns-goal
+from RattleGenerated.Prelude use List, [], ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌+◌, ◌-◌, length, take
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil)
+pub ruleset linear_map-default_tactic = (auto, append-nil, on_maps)
+
+pub replicate_back : {A : Type 0} (n : ℕ) (x : A) → replicate (suc n) x ≡ replicate n x ++ (x ∷ [])
+unfolding replicate
+replicate_back zero _ = refl
+replicate_back (suc n) x = ap (λ rest. x ∷ rest) (replicate_back n x)
+
+pub vec-impl-Vec-T-N-2-resize-loop-added-preserved {𝓁} : ⦃the-ArrayVec-read : ArrayVec-read-Hidden {𝓁}⦄
+    → vec-impl-Vec-T-N-2-resize-loop-added-preserved-goal {𝓁}
+vec-impl-Vec-T-N-2-resize-loop-added-preserved generics known =
+    let inv = known.loop-added.invariant in
+    let old = known.args.self.old in
+    let v = known.args.value in
+    let l = length old in
+    let a = known.loop-added.added in
+    let count : known.added.result - l ≡ suc (a - l) = omega (known.added.is, inv.2) in
+    let grown : known.borrow-push.new ≡ (old ++ replicate (a - l) v) ++ (v ∷ []) = grind (known.push.ensures.adds, inv.0) in
+    let new_is : known.borrow-push.new ≡ old ++ replicate (known.added.result - l) v =
+        grown ∙ append_assoc old (replicate (a - l) v) (v ∷ []) ∙ sym (ap (λ r. old ++ r) (replicate_back (a - l) v))
+        ∙ sym (ap (λ n. old ++ replicate n v) count) in
+    let lens : length known.borrow-push.new ≡ known.added.result = grind (known.push.ensures.adds, inv.1, known.added.is, lengths) in
+    (new_is, sym lens, omega (inv.2, known.added.is), omega (known.loop-added-test, known.added.is), inv.4)
+
+pub vec-impl-Vec-T-N-2-resize-returns {𝓁} : ⦃the-ArrayVec-read : ArrayVec-read-Hidden {𝓁}⦄
+    → vec-impl-Vec-T-N-2-resize-returns-goal {𝓁}
+vec-impl-Vec-T-N-2-resize-returns generics known =
+    let inv = known.loop-added.invariant in
+    let old = known.args.self.old in
+    let n = known.args.new_len in
+    let v = known.args.value in
+    let done : known.loop-added.added ≡ n = omega (known.loop-added-test, inv.3) in
+    let longer : length old ≤ n = omega (inv.2, inv.3, done) in
+    let whole : take n old ≡ old = take_of_length-le old longer in
+    let ends : known.args.self.new ≡ old ++ replicate (known.loop-added.added - length old) v = grind (known.end-self, inv.0) in
+    (inv.4, ends ∙ ap (λ a. old ++ replicate (a - length old) v) done ∙ sym (ap (λ l. l ++ replicate (n - length old) v) whole))
+
+-- ---- Deque
+
+pub deque-position-returns {𝓁} : deque-position-returns-goal {𝓁}
+unfolding position
+deque-position-returns known = grind
+
+pub deque-next-returns {𝓁} : deque-next-returns-goal {𝓁}
+unfolding position
+deque-next-returns known = grind
+
+pub deque-previous-returns {𝓁} : deque-previous-returns-goal {𝓁}
+unfolding position
+deque-previous-returns known = grind
+
+pub deque-impl-Deque-T-N-push_back-returns {𝓁} : deque-impl-Deque-T-N-push_back-returns-goal {𝓁}
+deque-impl-Deque-T-N-push_back-returns _ known =
+    (grind on_rings, known.end-self ∙ (determines _ _ _ _ (grind on_rings) λ i below. grind on_rings))
+
+pub deque-impl-Deque-T-N-push_front-returns {𝓁} : deque-impl-Deque-T-N-push_front-returns-goal {𝓁}
+deque-impl-Deque-T-N-push_front-returns _ known =
+    (grind on_rings, known.end-self ∙ (determines _ _ _ _ (grind on_rings) λ i below. grind on_rings))
+
+pub deque-impl-Deque-T-N-pop_front-returns-clause-rest {𝓁} : deque-impl-Deque-T-N-pop_front-returns-clause-rest-goal {𝓁}
+deque-impl-Deque-T-N-pop_front-returns-clause-rest _ known =
+    known.end-self ∙ (determines _ _ _ _ (grind on_rings) λ i below. grind on_rings)
+
+pub deque-impl-Deque-T-N-pop_back-returns-clause-rest {𝓁} : deque-impl-Deque-T-N-pop_back-returns-clause-rest-goal {𝓁}
+deque-impl-Deque-T-N-pop_back-returns-clause-rest _ known =
+    known.end-self ∙ (determines _ _ _ _ (grind on_rings) λ i below. grind on_rings)
+
+-- These two are as Rattle's own `VecDeque::clear` answers them, in library/std/proofs/Collections/Dropping.antt.
+pub deque-impl-Deque-T-N-2-clear-drop_range-ends {𝓁} : deque-impl-Deque-T-N-2-clear-drop_range-ends-goal {𝓁}
+deque-impl-Deque-T-N-2-clear-drop_range-ends _ known ends index x is_in =
+    let it = known.fields_of-self in
+    ends index x (grind (at_element it.slots it.head it.len grind grind index grind))
+
+pub deque-impl-Deque-T-N-2-clear-drop_range-allowed {𝓁} : deque-impl-Deque-T-N-2-clear-drop_range-allowed-goal {𝓁}
+deque-impl-Deque-T-N-2-clear-drop_range-allowed _ known (index, x, is_in, panics) =
+    let it = known.fields_of-self in
+    (index, x, grind (at_element it.slots it.head it.len grind grind index grind), panics)
+
+-- ---- LinearMap
+
+pub linear_map-impl-LinearMap-K-V-N-2-find-returns-then-eq {𝓁} : ⦃the-ArrayVec-read : ArrayVec-read-Hidden {𝓁}⦄
+    → linear_map-impl-LinearMap-K-V-N-2-find-returns-then-eq-goal {𝓁}
+linear_map-impl-LinearMap-K-V-N-2-find-returns-then-eq generics known =
+    let inv = known.loop-i.invariant in
+    let same = sym known.eq.ensures.value ∙ known.if-eq.is in
+    let here = search_found generics.K-PartialEq.eq _ known.loop-i.i _ known.element-entries.is same in
+    grind only (inv.1, inv.2, here)
+
+pub linear_map-impl-LinearMap-K-V-N-2-find-loop-i-preserved {𝓁} : ⦃the-ArrayVec-read : ArrayVec-read-Hidden {𝓁}⦄
+    → linear_map-impl-LinearMap-K-V-N-2-find-loop-i-preserved-goal {𝓁}
+linear_map-impl-LinearMap-K-V-N-2-find-loop-i-preserved generics known =
+    let inv = known.loop-i.invariant in
+    let differs = sym known.eq.ensures.value ∙ known.if-eq.is in
+    let step = search_step generics.K-PartialEq.eq _ known.loop-i.i _ known.element-entries.is differs in
+    (grind only (known.loop-i-test.is, known.len.ensures.value, known.i.is), inv.1,
+        grind only (inv.2, step, known.i.is))

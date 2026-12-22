@@ -1,0 +1,63 @@
+-- Copyright 2026 The heapless-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts say is in the words of Rattle's own library, as in arrayvec-rattle, so that a `heapless::Vec` can
+-- stand wherever a `Vec` does. This names them.
+pub use Rattle.alloc.specs.Vec as vec
+pub use Rattle.core.specs.Sequences.Slice as slice
+pub use Rattle.core.specs.Sequences.Search as search
+pub use Rattle.core.specs.Text.Str as str
+pub use Rattle.core.specs.Text.Utf8 as utf8
+pub from native.List use get_elem?, replicate
+pub use Rattle.core.specs.Unsafe.Slot as slot
+pub use Rattle.std.specs.Collections.Ring as ring
+pub use Rattle.std.specs.Collections.BinaryHeap as binary_heap
+pub use Rattle.core.specs.Traits.Cmp as cmp
+pub use Rattle.core.specs.Sequences.Sorting as sorting
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from RattleGenerated.Prelude use Bool, List, Option, [], cond, false, length, take, true, ◌∷◌
+pub from Rattle.std.specs.Collections.BTree use seen
+from Rattle.alloc.specs.Vec use swap_remove
+from std.Option use none, some
+
+-- ---- What a `LinearMap` does, over the list of its entries
+
+-- An index `by` places further on.
+abbrev pub shift : ℕ → Option ℕ → Option ℕ
+shift _ none = none
+shift by (some i) = some (by + i)
+
+abbrev pub later : Option ℕ → Option ℕ
+later none = none
+later (some i) = some (suc i)
+
+
+mod _ {K V : Type 0} (eq : K → K → Bool) where
+  -- Where the first entry with the key is.
+  abbrev pub index_of : List (K × V) → K → Option ℕ
+  index_of [] _ = none
+  index_of (entry ∷ rest) key = cond (eq entry.0 key) (some 0) (later (index_of rest key))
+
+  abbrev pub lookup : List (K × V) → K → Option V
+  lookup [] _ = none
+  lookup (entry ∷ rest) key = cond (eq entry.0 key) (some entry.1) (lookup rest key)
+
+  abbrev pub has : List (K × V) → K → Bool
+  has [] _ = false
+  has (entry ∷ rest) key = cond (eq entry.0 key) true (has rest key)
+
+  -- The first entry with the key takes the new value, and keeps its key. With none, the entry goes at the end.
+  abbrev pub inserted : List (K × V) → K → V → List (K × V)
+  inserted [] key value = (key, value) ∷ []
+  inserted (entry ∷ rest) key value =
+      cond (eq entry.0 key) ((entry.0, value) ∷ rest) (entry ∷ inserted rest key value)
+
+  -- The last entry takes the place of the first with the key.
+  abbrev pub removed_at : List (K × V) → Option ℕ → List (K × V)
+  removed_at entries none = entries
+  removed_at [] (some _) = []
+  removed_at (entry ∷ rest) (some i) =
+      swap_remove (entry ∷ rest) i entry
+
+  abbrev pub removed : List (K × V) → K → List (K × V)
+  removed entries key = removed_at entries (index_of entries key)

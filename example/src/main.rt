@@ -1,0 +1,70 @@
+// Copyright 2026 The heapless-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A sensor node that keeps its last readings, its settings and its alarms in fixed room, with no heap.
+
+#![targets("x86_64-linux")]
+
+use heapless::{BinaryHeap, Deque, LinearMap, String, Vec};
+
+/// Keeps the last four readings: a full window drops its oldest one first.
+#[total]
+pub fn record(window: &mut Deque<u32, 4>, reading: u32)
+    ensures room { length window.old < 4 → window.new ≡ window.old ++ [ reading ] }
+    ensures full { length window.old ≡ 4 → window.new ≡ drop 1 window.old ++ [ reading ] }
+{
+    if window.is_full() {
+        let _ = window.pop_front();
+    }
+    let _ = window.push_back(reading);
+}
+
+#[unconfined]
+fn main() {
+    let mut window: Deque<u32, 4> = Deque::new();
+    let mut all: Vec<u32, 8> = Vec::new();
+    for reading in [21, 22, 25, 31, 30, 24] {
+        record(&mut window, reading);
+        assert!(all.push(reading).is_ok());
+    }
+    assert!(window.len() == 4);
+    assert!(window.front() == Some(&25));
+    assert!(window.back() == Some(&24));
+    let mut sum: u32 = 0;
+    let mut i = 0;
+    while i < window.len() {
+        sum = sum.wrapping_add(*window.get(i).unwrap());
+        i += 1;
+    }
+    println!("last four readings average {}", sum / 4);
+    // A ninth reading finds no room in a vector of eight.
+    assert!(all.push(1).is_ok() && all.push(2).is_ok());
+    assert!(all.push(3) == Err(3));
+
+    // Settings by key; the ninth new key is refused and given back.
+    let mut settings: LinearMap<u8, u32, 8> = LinearMap::new();
+    assert!(settings.insert(1, 500) == Ok(None));
+    assert!(settings.insert(2, 30) == Ok(None));
+    assert!(settings.insert(1, 250) == Ok(Some(500)));
+    println!("period {} ms, threshold {}", settings.get(&1).unwrap(), settings.get(&2).unwrap());
+    assert!(settings.remove(&2) == Some(30));
+    assert!(!settings.contains_key(&2));
+
+    // The most urgent alarm comes out first.
+    let mut alarms: BinaryHeap<u8, 4> = BinaryHeap::new();
+    for level in [2, 7, 4, 7] {
+        assert!(alarms.push(level).is_ok());
+    }
+    assert!(alarms.push(9) == Err(9));
+    print!("alarms by urgency:");
+    while let Some(level) = alarms.pop() {
+        print!(" {}", level);
+    }
+    println!();
+
+    let mut label: String<12> = String::new();
+    assert!(label.push_str("node-").is_ok());
+    assert!(label.push('7').is_ok());
+    assert!(label.push_str("-overflowing").is_err());
+    println!("label {}", label.as_str());
+}

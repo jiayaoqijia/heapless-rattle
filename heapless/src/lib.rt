@@ -1,0 +1,26 @@
+// Copyright 2026 The heapless-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Collections of a fixed capacity, which keep their elements in place and never use the heap.
+//!
+//! They do what `Vec`, `String`, `Deque`, `LinearMap` and `BinaryHeap` of the Rust crate `heapless` do. A contract
+//! sees the list of the elements, of the text's bytes, or of the map's entries.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod binary_heap;
+mod deque;
+mod linear_map;
+mod vec;
+mod string;
+
+pub use binary_heap::BinaryHeap;
+pub use deque::Deque;
+pub use linear_map::LinearMap;
+pub use string::String;
+pub use vec::Vec;
+
+/// There was no room.
+#[derive(Clone, Copy, Drop, PartialEq, Eq, Debug)]
+pub struct CapacityError;

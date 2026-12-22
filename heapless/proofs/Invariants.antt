@@ -1,0 +1,81 @@
+-- Copyright 2026 The heapless-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+pub mod Heap
+
+from Rattle.arrayvec.contracts use ArrayVec-read-Hidden
+from Rattle.heapless.crate.given use vec-impl-Vec-T-N-2-resize-given
+from RattleGenerated.Prelude use length, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use replicate
+pub from Rattle.heapless.crate.invariants.Heap use
+    binary_heap-sifting-lower_root-closure-1-FnOnce-call_once, binary_heap-sifting-raise-closure-1-FnOnce-call_once
+from Prim.Native.Nat use ℕ
+from Rattle.heapless.crate.given use
+    deque-Deque-is_parametric-goal, deque-drop_range-given, linear_map-impl-LinearMap-K-V-N-2-find-given
+from Rattle.heapless.specs use index_of, shift
+from RattleGenerated.Prelude use drop
+from Prim.Native.Nat use suc, zero
+from std.Option use none, some
+from std.Path use refl
+from RattleOwnership.Model use number, pair
+from Rattle.std.specs.Collections.Ring use AllIn, AreFull, Keeps, position, slot
+from Rattle.core.specs.Unsafe.Slot.Owning use decode
+from RattleGenerated.Logic.Types.Forms use read_code
+from RattleOwnership.Ends use Ends
+from RattleOwnership.Model use Model
+from native.List use get_elem?, lengths
+from std.List use List, [], map, ◌∷◌
+
+abbrev pub vec-impl-Vec-T-N-2-resize {𝓁} : ⦃the-ArrayVec-read : ArrayVec-read-Hidden {𝓁}⦄ → (generics : _)
+    → vec-impl-Vec-T-N-2-resize-given {𝓁, _} generics
+vec-impl-Vec-T-N-2-resize generics = record {
+  loop-added = λ now.
+      (now.self.old ≡ now.args.self.old ++ replicate (now.added - length now.args.self.old) now.value)
+      × (now.added ≡ length now.self.old) × (length now.args.self.old ≤ now.added) × (now.added ≤ now.new_len)
+      × (now.new_len ≤ generics.N);
+  loop-added-measure = λ now. now.new_len - now.added;
+}
+
+-- Whether a slot is empty doesn't depend on how its value is read. This is from Rattle's
+-- library/std/proofs/Invariants/Ring.antt (Apache-2.0), as is `stay_full`.
+stays_empty : {A B : Type 0} (f : Model → A) (g : Model → B) (π : Ends) (ms : List Model) (i : ℕ)
+    → get_elem? (map (decode (λ _. g) π) ms) i ≡ some none
+    → get_elem? (map (decode (λ _. f) π) ms) i ≡ some none
+stays_empty _ _ _ [] _ e = absurd (grind only e)
+stays_empty _ _ _ (number _ ∷ _) zero _ = refl
+stays_empty _ _ _ (pair _ _ ∷ _) zero e = absurd (grind only e)
+stays_empty f g π (_ ∷ rest) (suc i) e = stays_empty f g π rest i e
+
+-- Whether a ring's slots are full doesn't depend on how their values are read.
+stay_full : {A B : Type 0} (f : Model → A) (g : Model → B) (π : Ends) (ms : List Model) (head start end : ℕ)
+    → AreFull (map (decode (λ _. f) π) ms) head start end
+    → AreFull (map (decode (λ _. g) π) ms) head start end
+unfolding slot
+stay_full f g π ms head _ _ full i = grind only (lengths, full i, stays_empty f g π ms (position (length ms) head i))
+
+pub deque-Deque-is_parametric {𝓁} : deque-Deque-is_parametric-goal {𝓁}
+deque-Deque-is_parametric _ _ π read _ _ = (
+    λ it. record { lower = record { fits = grind lengths; full = stay_full (read_code {𝓁}) read π _ _ _ _ it.lower.full } },
+    λ it. record { lower = record { fits = grind lengths; full = stay_full read (read_code {𝓁}) π _ _ _ _ it.lower.full } })
+
+-- This is the invariant of Rattle's own `drop_range`, in library/std/proofs/Invariants/Ring.antt (Apache-2.0).
+abbrev pub deque-drop_range {𝓁} : (g : _) → deque-drop_range-given {𝓁, _} g
+deque-drop_range g = record {
+  loop-index = λ it.
+      it.args.start ≤ it.index
+      × it.index ≤ it.args.end
+      × Keeps it.args.slots.old it.slots.old it.args.head it.args.start it.args.start (it.index - it.args.start)
+      × AllIn it.args.slots.old it.args.head it.args.start it.index g.T-Drop.dropped;
+  loop-index-measure = λ it. it.args.end - it.index;
+}
+
+abbrev pub linear_map-impl-LinearMap-K-V-N-2-find {𝓁} : ⦃the-ArrayVec-read : ArrayVec-read-Hidden {𝓁}⦄ → (g : _) → linear_map-impl-LinearMap-K-V-N-2-find-given {𝓁, _} g
+linear_map-impl-LinearMap-K-V-N-2-find g = record {
+  loop-i = λ now.
+      (now.i ≤ length now.entries.now) × (now.entries.now ≡ now.self.now)
+      × (index_of g.K-PartialEq.eq now.entries.now now.key.now
+          ≡ shift now.i (index_of g.K-PartialEq.eq (drop now.i now.entries.now) now.key.now));
+  loop-i-measure = λ now. length now.entries - now.i;
+}
